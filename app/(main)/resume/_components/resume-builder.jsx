@@ -3,14 +3,7 @@
 import { useState, useEffect } from "react";
 import { useForm, Controller } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import {
-  AlertTriangle,
-  Download,
-  Edit,
-  Loader2,
-  Monitor,
-  Save,
-} from "lucide-react";
+import { Download, Loader2, Save } from "lucide-react";
 import { toast } from "sonner";
 import MDEditor from "@uiw/react-md-editor";
 import { Button } from "@/components/ui/button";
@@ -24,13 +17,11 @@ import { useUser } from "@clerk/nextjs";
 import { entriesToMarkdown } from "@/app/lib/helper";
 import { resumeSchema } from "@/app/lib/schema";
 
-const html2pdf = typeof window !== "undefined" ? require("html2pdf.js") : null;
-
 export default function ResumeBuilder({ initialContent }) {
   const [activeTab, setActiveTab] = useState("edit");
-  const [previewContent, setPreviewContent] = useState(initialContent);
+  const [previewContent, setPreviewContent] = useState(initialContent || "");
   const { user } = useUser();
-  const [resumeMode, setResumeMode] = useState("preview");
+  const [resumeMode] = useState("preview");
   const [isGenerating, setIsGenerating] = useState(false);
 
   const {
@@ -38,7 +29,6 @@ export default function ResumeBuilder({ initialContent }) {
     register,
     handleSubmit,
     watch,
-    formState: { errors },
   } = useForm({
     resolver: zodResolver(resumeSchema),
     defaultValues: {
@@ -67,8 +57,9 @@ export default function ResumeBuilder({ initialContent }) {
   useEffect(() => {
     if (activeTab === "edit") {
       const newContent = getCombinedContent();
-      setPreviewContent(newContent ? newContent : initialContent);
+      setPreviewContent(newContent ? newContent : initialContent || "");
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [formValues, activeTab]);
 
   useEffect(() => {
@@ -81,7 +72,7 @@ export default function ResumeBuilder({ initialContent }) {
   }, [saveResult, saveError, isSaving]);
 
   const getContactMarkdown = () => {
-    const { contactInfo } = formValues;
+    const contactInfo = formValues.contactInfo || {};
     const parts = [];
     if (contactInfo.email) parts.push(`📧 ${contactInfo.email}`);
     if (contactInfo.mobile) parts.push(`📱 ${contactInfo.mobile}`);
@@ -118,18 +109,52 @@ ${parts.join(" | ")}
   const generatePDF = async () => {
     setIsGenerating(true);
     try {
-      const element = document.getElementById("resume-pdf");
-      const opt = {
-        margin: [15, 15],
-        filename: "resume.pdf",
-        image: { type: "jpeg", quality: 0.98 },
-        html2canvas: { scale: 2 },
-        jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
-      };
+      if (!previewContent || !previewContent.trim()) {
+        toast.error("Resume is empty. Add some content first.");
+        return;
+      }
 
-      await html2pdf().set(opt).from(element).save();
+      const element = document.getElementById("resume-pdf");
+      if (!element) throw new Error("Resume content not found");
+
+      const html2canvas = (await import("html2canvas-pro")).default;
+      const { jsPDF } = await import("jspdf");
+
+      const canvas = await html2canvas(element, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: "#ffffff",
+      });
+
+      if (!canvas.width || !canvas.height) {
+        throw new Error("Resume element has no size");
+      }
+
+      const pdf = new jsPDF("p", "mm", "a4");
+      const pageWidth = pdf.internal.pageSize.getWidth();
+      const pageHeight = pdf.internal.pageSize.getHeight();
+
+      const imgWidth = pageWidth;
+      const imgHeight = (canvas.height * imgWidth) / canvas.width;
+      const img = canvas.toDataURL("image/jpeg", 0.98);
+
+      let heightLeft = imgHeight;
+      let position = 0;
+
+      pdf.addImage(img, "JPEG", 0, position, imgWidth, imgHeight);
+      heightLeft -= pageHeight;
+
+      while (heightLeft > 0) {
+        position -= pageHeight;
+        pdf.addPage();
+        pdf.addImage(img, "JPEG", 0, position, imgWidth, imgHeight);
+        heightLeft -= pageHeight;
+      }
+
+      pdf.save("resume.pdf");
     } catch (error) {
       console.error("PDF generation error:", error);
+      toast.error(error.message || "Failed to generate PDF");
     } finally {
       setIsGenerating(false);
     }
@@ -144,15 +169,14 @@ ${parts.join(" | ")}
   };
 
   return (
-    <div className="relative min-h-screen  text-white overflow-hidden p-6">
-
-    
-      
+    <div className="relative min-h-screen text-white overflow-hidden p-6">
       {/* HEADER */}
       <div className="flex flex-col md:flex-row justify-between items-center mb-8 gap-4">
-        <h1 className="text-5xl md:text-6xl font-extrabold tracking-tight 
+        <h1
+          className="text-5xl md:text-6xl font-extrabold tracking-tight 
         bg-gradient-to-r from-white via-indigo-400 to-purple-400 
-        bg-clip-text text-transparent">
+        bg-clip-text text-transparent"
+        >
           AI Resume Builder
         </h1>
 
@@ -204,8 +228,6 @@ ${parts.join(" | ")}
 
         <TabsContent value="edit">
           <form onSubmit={handleSubmit(onSubmit)} className="space-y-8 mt-6">
-
-            {/* Glass Card Section */}
             <div className="p-6 rounded-2xl bg-white/5 backdrop-blur-xl border border-white/10 shadow-xl">
               <h3 className="text-xl font-semibold mb-4 text-indigo-300">
                 Contact Information
@@ -213,9 +235,18 @@ ${parts.join(" | ")}
 
               <div className="grid md:grid-cols-2 gap-4">
                 <Input {...register("contactInfo.email")} placeholder="Email" />
-                <Input {...register("contactInfo.mobile")} placeholder="Mobile" />
-                <Input {...register("contactInfo.linkedin")} placeholder="LinkedIn" />
-                <Input {...register("contactInfo.twitter")} placeholder="Twitter/X" />
+                <Input
+                  {...register("contactInfo.mobile")}
+                  placeholder="Mobile"
+                />
+                <Input
+                  {...register("contactInfo.linkedin")}
+                  placeholder="LinkedIn"
+                />
+                <Input
+                  {...register("contactInfo.twitter")}
+                  placeholder="Twitter/X"
+                />
               </div>
             </div>
 
@@ -227,7 +258,10 @@ ${parts.join(" | ")}
                 name="summary"
                 control={control}
                 render={({ field }) => (
-                  <Textarea {...field} className="h-32 bg-black/40 border-white/10" />
+                  <Textarea
+                    {...field}
+                    className="h-32 bg-black/40 border-white/10"
+                  />
                 )}
               />
             </div>
@@ -240,17 +274,23 @@ ${parts.join(" | ")}
                 name="skills"
                 control={control}
                 render={({ field }) => (
-                  <Textarea {...field} className="h-32 bg-black/40 border-white/10" />
+                  <Textarea
+                    {...field}
+                    className="h-32 bg-black/40 border-white/10"
+                  />
                 )}
               />
             </div>
 
-            {/* Experience, Education, Projects remain unchanged */}
             <Controller
               name="experience"
               control={control}
               render={({ field }) => (
-                <EntryForm type="Experience" entries={field.value} onChange={field.onChange} />
+                <EntryForm
+                  type="Experience"
+                  entries={field.value}
+                  onChange={field.onChange}
+                />
               )}
             />
 
@@ -258,7 +298,11 @@ ${parts.join(" | ")}
               name="education"
               control={control}
               render={({ field }) => (
-                <EntryForm type="Education" entries={field.value} onChange={field.onChange} />
+                <EntryForm
+                  type="Education"
+                  entries={field.value}
+                  onChange={field.onChange}
+                />
               )}
             />
 
@@ -266,7 +310,11 @@ ${parts.join(" | ")}
               name="projects"
               control={control}
               render={({ field }) => (
-                <EntryForm type="Project" entries={field.value} onChange={field.onChange} />
+                <EntryForm
+                  type="Project"
+                  entries={field.value}
+                  onChange={field.onChange}
+                />
               )}
             />
           </form>
@@ -281,17 +329,26 @@ ${parts.join(" | ")}
               preview={resumeMode}
             />
           </div>
-
-          <div className="hidden">
-            <div id="resume-pdf">
-              <MDEditor.Markdown
-                source={previewContent}
-                style={{ background: "white", color: "black", padding: "40px" }}
-              />
-            </div>
-          </div>
         </TabsContent>
       </Tabs>
+
+      {/* Always rendered (off-screen), so Download works from any tab */}
+      <div
+        data-color-mode="light"
+        style={{
+          position: "absolute",
+          left: "-9999px",
+          top: 0,
+          width: "794px",
+        }}
+      >
+        <div id="resume-pdf">
+          <MDEditor.Markdown
+            source={previewContent}
+            style={{ background: "white", color: "black", padding: "40px" }}
+          />
+        </div>
+      </div>
     </div>
   );
 }
